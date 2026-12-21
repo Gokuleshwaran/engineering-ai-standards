@@ -1,0 +1,6 @@
+# Replace @org/... with your real teams.
+*                         @__ORG__/__TEAM__
+/supabase/migrations/     @__ORG__/__TEAM__ @__ORG__/platform
+/.github/                 @__ORG__/platform
+/.claude/                 @__ORG__/platform
+/CLAUDE.md                @__ORG__/platform

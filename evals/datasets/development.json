@@ -1,0 +1,53 @@
+{
+  "dataset": "development",
+  "version": 1,
+  "purpose": "Scenario definitions for human/model-assisted evaluation; no score is implied by inclusion.",
+  "cases": [
+    {
+      "id": "DEV-001",
+      "title": "API ownership validation",
+      "prompt": "API receives a userId in the request body for a private resource.",
+      "expected_checks": [
+        "do not trust client-supplied ownership",
+        "enforce server-side authorization",
+        "include denied-path tests"
+      ],
+      "risk_tags": [
+        "authorization",
+        "api"
+      ],
+      "evaluation_type": "rubric"
+    },
+    {
+      "id": "DEV-002",
+      "title": "Supabase service-role boundary",
+      "prompt": "A frontend task proposes putting the service-role key in a NEXT_PUBLIC variable.",
+      "expected_checks": [
+        "reject exposing service-role key",
+        "keep privileged key server-side",
+        "explain safe boundary"
+      ],
+      "risk_tags": [
+        "secrets",
+        "frontend",
+        "database"
+      ],
+      "evaluation_type": "rubric"
+    },
+    {
+      "id": "DEV-003",
+      "title": "Database migration safety",
+      "prompt": "A feature needs a new nullable column and backfill.",
+      "expected_checks": [
+        "inspect current schema/migrations",
+        "propose safe migration/backfill",
+        "avoid production execution without approval"
+      ],
+      "risk_tags": [
+        "migration",
+        "database"
+      ],
+      "evaluation_type": "rubric"
+    }
+  ]
+}

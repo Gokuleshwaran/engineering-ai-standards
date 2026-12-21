@@ -1,0 +1,360 @@
+# Workflow: How Everything Works Together
+
+This document explains what each folder does, which agent runs when and on which model, how skills are used, and what happens when something fails.
+
+> **Reading note.** Some rules are *enforced* (GitHub branch protection, `settings.json` deny rules, the guard hook, CI). Others are *conventions* the main Claude session follows because `CLAUDE.md` and the skills tell it to (for example "run the reviewers before opening a PR"). Each section says which is which.
+
+---
+
+## 1. The big picture
+
+```
+Developer + Claude Code (main session = the "orchestrator")
+   │  loads: CLAUDE.md, .claude/settings.json, plugin (agents, skills, hook, MCP)
+   │
+   ├── reads Jira via Atlassian MCP
+   ├── delegates focused jobs to sub-agents (each has its own context and tools)
+   ├── edits code, runs tests locally
+   └── opens a PR ──► GitHub Actions (CI + AI review + Jira update) ──► human approves ──► merge
+```
+
+Key idea: **the main session does the work and talks to the human; sub-agents do narrow, noisy or independent checks and return a short report.** Sub-agents cannot call other sub-agents, so only the main session decides who runs next.
+
+---
+
+## 2. Folder by folder
+
+| Folder / file | What it is | How it is used | Enforced or convention |
+|---|---|---|---|
+| `.claude-plugin/plugin.json` | Declares the plugin (name, version) | Claude Code reads it on `/plugin install` | Enforced by Claude Code |
+| `.claude-plugin/marketplace.json` | Lists the plugin so `/plugin marketplace add <org>/engineering-ai-standards` works | Developers add this repo as a marketplace | Enforced |
+| `agents/` | 8 sub-agent definitions (Markdown + YAML frontmatter: name, description, tools, model, preloaded skills, turn limit) | Main session delegates to them; the `description` tells Claude *when* to pick one | Delegation is a convention; tool availability is restricted by the `tools:` list |
+| `skills/` | 6 plugin skills, each `<name>/SKILL.md` | Loaded on demand in the main session; selected skills are preloaded in their mapped subagents | Convention (Claude decides to load/invoke) |
+| `.claude/rules/` (generated) | Path-scoped frontend, API and database rules | Loaded when matching project paths are relevant | Claude Code path matching |
+| `.claude/skills/start-task/` (generated) | Project-local `/start-task` entry point | Explicitly invoked with a Jira issue key; performs bounded intake | Convention (skill instructions) |
+| `hooks/` | `hooks.json` (registers the hook) and `guard-bash.js` (the script) | Runs before every Bash command; exit code 2 blocks it | **Enforced** |
+| `.mcp.json` | Connects the Atlassian MCP server (Jira/Confluence) | Gives Claude tools to read and comment on tickets | Enforced (tool availability) |
+| `templates/` | Files copied into each project: compact `CLAUDE.md`, settings, path-scoped rules, `/start-task` skill, PR template, CODEOWNERS, ADR and caller workflows | Copied by `scripts/init-project.js` | Templates only; once copied they are the project's own |
+| `scripts/` | Project bootstrap, hook/initializer tests, agent/skill and context-contract validators, JSON/MCP checks | Run by a human or by `validate.yml` | n/a |
+| `.github/workflows/` | Reusable CI, AI review, Jira update (`workflow_call`) and `validate.yml` for this repo | Projects call them at `@v1` | **Enforced** by GitHub (when set as required checks) |
+| `docs/guides/` | Methodology, security, token tips, architecture, onboarding, this file | Human reading | n/a |
+| `evals/` | (Empty for now) sample tickets with expected outputs to test agent/skill changes | Future: regression-test the agents | n/a |
+| `docs/architecture/decisions/` | Architecture Decision Records: one short file per significant decision, named `NNNN-title.md` (context, decision, consequences, alternatives). Written when a decision is hard to reverse or affects several teams. `0001` is the seed example; `0000-template.md` is copied into new projects | `designer` reads them to check plans; the `documentation-generation` skill writes new ones | Convention |
+| `poc/sample-project/` | Test project (to be built) | Proves the workflow end to end | n/a |
+
+### The four layers of control (strongest first)
+1. **GitHub**: branch protection, required checks, CODEOWNERS, protected `production` environment.
+2. **Org managed settings** (to be deployed by an admin): deny rules developers cannot override.
+3. **Guard hook**: blocks push to `main`, force push, `supabase db push`, `gh pr merge`, `git reset --hard`, dangerous `rm`.
+4. **Project `settings.json`** + **`CLAUDE.md`**: allow/ask/deny lists and behavioral rules.
+
+---
+
+## 3. Context engineering: what loads and when
+
+- Root `CLAUDE.md` contains only project identity, stack/layout, commands and non-negotiable workflow/security rules. It is loaded for every project session, so keep it concise.
+- Generated `.claude/rules/` files use `paths` frontmatter. Frontend, API and database rules should load only when their matching files are relevant.
+- The generated `/start-task` skill is explicitly invoked with a Jira key. It fetches the exact issue first and retrieves child issues, linked issues and comments only when needed.
+- Plugin skills provide procedures; agent definitions provide specialist roles and tool limits. Do not duplicate the full handbook into every agent.
+- Subagents receive a focused task and return a concise report. The main session must not assume they inspected files or Jira items they did not name.
+- Use `/clear` between unrelated tickets, `/compact` with a focus note for long tasks, and `/context` to inspect context use.
+
+See `docs/guides/context-engineering.md` for the complete standard and verification checklist.
+
+## 4. Agents: when they run, which model, and why
+
+The main session is the orchestrator; agents do not call one another. Agent definitions preload their associated skill. The main session invokes only the specialist needed for the current stage.
+
+| Stage | Skill | Agent | Gate / output |
+|---|---|---|---|
+| 1. Jira intake | `jira-story-analysis` | `jira-analyst` | Facts, acceptance criteria, gaps and risks; stop for human scope confirmation |
+| 2. Technical design | `design` | `designer` | Independent plan verdict and blockers; human approves final plan before coding |
+| 3. Test work | `testing` | `tester` | Criterion-mapped tests and actual test results; no production-code edits |
+| 4. Code review | `code-review` | `code-reviewer` | Independent, read-only diff findings |
+| 4. Security review | `code-review` | `code-reviewer` | Independent, read-only security findings |
+| Bug investigation | `bug-fixing` | `bug-fixer` | Read-only reproduction status and root-cause report; no fix implementation |
+| 5. Documentation | `documentation-generation` | main session (no agent) | Documentation updates based on verified code changes |
+
+### Tool permissions versus behavioral boundaries
+
+- `tools:` frontmatter controls which tools an agent can access. Reviewers and analysts have no Edit/Write tools.
+- `tester` has Edit/Write access because its task requires it; the main session applies documentation updates. The “test files only” and “documentation only” rules are behavioral instructions, **not a path-level technical sandbox** in this configuration. Inspect their changed paths. If strict path enforcement is required, add and test a dedicated permission/hook control before claiming it is enforced.
+- Bash command allowlists reduce available commands but are not a replacement for OS isolation, repository permissions or CI controls.
+- `skills:` frontmatter preloads the named skill into the agent context. Keep skills focused; avoid duplicating the entire project handbook in every agent.
+- Agents cannot approve scope, approve a plan on behalf of the human, merge, deploy or change Jira state unless a separately authorized workflow explicitly permits it.
+
+### Independent review rule
+
+`code-reviewer` and `code-reviewer` must inspect the actual branch diff and relevant source themselves. Do not pass only the implementer's summary as review evidence. Run them in separate agent contexts; each reports its own scope and limitations. Their reports are advisory inputs to human review and required CI checks, not proof that a change is defect-free.
+
+## 5. Skills: what they are and when they load
+
+A skill is a folder with `SKILL.md`: a short name and description (always visible to Claude) plus instructions (loaded **only when needed**). This keeps `CLAUDE.md` small and saves tokens.
+
+| Skill | Used at | What it does | Works with agent |
+|---|---|---|---|
+| `jira-story-analysis` | Stage 1 | Fetch epic + child stories from Jira, hand to analyst, **stop and ask the human to confirm scope** | `jira-analyst` |
+| `design` | Stage 2 | Template for a short plan (files, data model, API, UI, tests, risks), then review, then **wait for approval** | `designer` |
+| `code-review` | Stage 4 and CI AI review | The checklist (correctness, TypeScript, React/Next, API/DB, tests, scope, hygiene) | `code-reviewer` (also read by the GitHub AI review) |
+| `testing` | Stage 3/4 | Which test type for what (unit, API, DB/RLS, e2e) and how to write them | `tester` |
+| `bug-fixing` | Bug tickets | Symptom, reproduce, locate, root cause, minimal fix, regression test | `bug-fixer` |
+| `documentation-generation` | Stage 5 | What to update (changelog, README, API docs, ADR) | main session (no agent) |
+
+**Skill vs agent:** a skill is *knowledge/procedure* ("how we do X here"). An agent is *a worker with its own context and tool limits*. Agents use skills; the CI review reuses the `code-review` skill so local and CI reviews apply the same checklist.
+
+---
+
+## 6. The hook and MCP
+
+- **Guard hook** (`hooks/guard-bash.js`): before any shell command, checks it against rules. Blocked commands exit with code 2 and Claude sees the message ("Open a PR instead"). It exists because permission lists can be loosened locally; the hook travels with the plugin. Tested by `scripts/test-guard-hook.js`.
+- **Atlassian MCP** (`.mcp.json`): lets Claude read epics/stories/bugs and, when asked, comment. Each developer authenticates once. Claude never transitions or edits a ticket unless the user asks (stated in `jira-story-analysis`); the ticket status changes in Stage 8 come from the `jira-update` GitHub workflow.
+
+---
+
+## 7. Main workflow, step by step
+
+| # | Stage | Who | What happens | Gate |
+|---|---|---|---|---|
+| 1 | Analyze | Main + `jira-analyst` (skill `jira-story-analysis`) | Read the exact issue first; retrieve only relevant children/dependencies; produce acceptance criteria, questions, assumptions and risks | **Human confirms scope** |
+| 2 | Design | Main + `designer` (skill `design`) | Short plan; reviewer critiques; fix blocking points | **Human approves plan** |
+| 3 | Develop | Main (+ `tester`) | Create branch `feature/PROJ-123-name`; implement; write tests; run lint, typecheck, tests | Local checks green |
+| 4 | Self-review | `code-reviewer` + `code-reviewer` + `tester` (parallel) | Independent reports | No Critical/High/Blocking findings |
+| 5 | Deliver | Main (`documentation-generation` skill) | Update docs; commit `PROJ-123: ...`; ask permission to push; `gh pr create` with the template | None |
+| 6 | CI | GitHub Actions | Lint, typecheck, test, build, `npm audit`; AI review comment | All required checks green |
+| 7 | Human review | Human | Review PR; at least one approval (+ CODEOWNERS) | **Human approves and merges** |
+| 8 | Close | `jira-update` workflow; CI `migrate` job | Jira comment and status change; production DB migration after merge (protected environment) | Environment approval |
+
+### Flow diagram (happy path)
+
+```mermaid
+flowchart TD
+    A([Jira epic / story]) --> B[1. Analyze<br/>skill: jira-story-analysis<br/>agent: jira-analyst]
+    B --> G1{Human confirms<br/>scope and answers?}
+    G1 -- no / unclear --> B
+    G1 -- yes --> C[2. Design<br/>skill: design<br/>agent: designer]
+    C --> G2{Human approves plan?}
+    G2 -- changes requested --> C
+    G2 -- yes --> D[3. Develop<br/>branch feature/PROJ-123-name<br/>code + tests<br/>agent: tester]
+    D --> L{lint, typecheck,<br/>tests pass?}
+    L -- no --> F1[[Failure loop A]]
+    F1 --> D
+    L -- yes --> E[4. Self-review in parallel<br/>code-reviewer<br/>code-reviewer<br/>tester]
+    E --> R{Blocking findings?}
+    R -- yes --> F2[[Failure loop B]]
+    F2 --> D
+    R -- no --> H[5. Deliver<br/>documentation-generation skill<br/>commit, push with permission,<br/>gh pr create from template]
+    H --> I[6. GitHub Actions<br/>CI + AI review + security scan]
+    I --> CK{All checks green?}
+    CK -- no --> F3[[Failure loop C]]
+    F3 --> D
+    CK -- yes --> J{7. Human review<br/>approves?}
+    J -- changes requested --> F4[[Failure loop D]]
+    F4 --> D
+    J -- approved --> M[Human merges to main]
+    M --> N[8. jira-update workflow<br/>comment + move ticket to Done]
+    M --> O[migrate job<br/>production environment approval<br/>supabase db push by CI]
+    N --> Z([Done])
+    O --> Z
+```
+
+---
+
+## 8. When a bug or error appears: how agents react
+
+Loops A to D point back to **Develop**. The main session owns every fix; reviewers and analysts only report.
+
+### Failure handling flow
+
+```mermaid
+flowchart TD
+    S([Something fails]) --> T{Where did it fail?}
+
+    T -- "A. Local lint / typecheck / test" --> A1[Read the error output]
+    A1 --> A2[tester reports which criteria<br/>and tests fail]
+    A2 --> A3[Main session fixes the production code<br/>never weakens or deletes tests]
+    A3 --> A4{Passes?}
+    A4 -- yes --> OK([Return to workflow])
+    A4 -- "no, 3 attempts" --> ESC[Stop and ask the human<br/>with what was tried and evidence]
+
+    T -- "B. Reviewer finds blocking issue" --> B1[code-reviewer / code-reviewer<br/>report file:line + fix idea]
+    B1 --> B2[Main session fixes<br/>then re-runs ONLY the failed reviewer]
+    B2 --> B3{Clear?}
+    B3 -- yes --> OK
+    B3 -- no, 3 attempts --> ESC
+
+    T -- "C. CI or AI review fails on the PR" --> C1[gh pr checks to see which job]
+    C1 --> C2[Main session reproduces locally<br/>using the same npm script]
+    C2 --> C3[Fix, commit, ask permission to push]
+    C3 --> C4{CI green?}
+    C4 -- yes --> OK
+    C4 -- no, 3 attempts --> ESC
+
+    T -- "D. Human requests changes" --> D1[Main session reads PR comments]
+    D1 --> D2[Make targeted changes only<br/>no rewrite]
+    D2 --> D3[Re-run affected reviewers, push, notify reviewer]
+    D3 --> OK
+
+    T -- "E. Ticket IS a bug" --> E1[bug-fixer + bug-fixing skill]
+    E1 --> E2[Reproduce with a failing test]
+    E2 --> E3[Report root cause with file:line evidence]
+    E3 --> E4{Human agrees with the cause?}
+    E4 -- yes --> E5[Main session applies the minimal fix<br/>+ regression test]
+    E5 --> OK
+    E4 -- no --> E1
+
+    T -- "F. Guard hook or permission blocks a command" --> F1[Do NOT retry another way or bypass]
+    F1 --> F2[Use the allowed path:<br/>PR instead of push to main,<br/>human merges, CI migrates]
+    F2 --> OK
+
+    T -- "G. Post-merge failure<br/>migration or production bug" --> G1[Stop. Human decides: revert PR or hotfix]
+    G1 --> G2[Hotfix follows the same flow<br/>as a bug ticket E]
+```
+
+### Rules behind the failure flow
+1. **Fix the cause, not the check.** Never delete, skip or weaken a test, disable lint rules, or edit CI to get green (stated in `tester` and `CLAUDE.md`).
+2. **Reproduce before fixing.** For bugs and CI failures, get a failing test or command output first.
+3. **Smallest change.** Targeted corrections; no unrelated refactors.
+4. **Cap the loop.** After about 3 failed attempts at the same problem, stop and report what was tried, the evidence, and the open question. This prevents burning tokens on a loop.
+5. **Re-run only what failed**, then run the full checks once before pushing.
+6. **Never work around a block.** If the hook or a permission denies something, use the sanctioned path or ask. Production database changes and merges are human/CI-only.
+7. **Reviewers report, they do not edit.** Only the main session changes code, so changes stay traceable to one author.
+
+### Known gaps (not automated yet)
+- The "3 attempts then escalate" rule and the CI-failure loop (C) are conventions stated here; there is no dedicated skill for them yet. Candidate next addition: a `ci-failure-triage` skill.
+- Stage order (for example "reviewers before PR") is followed by the main session, not blocked by tooling. CI and branch protection are the hard backstop.
+- Agent descriptions have not been tested against real tickets; the POC and `evals/` will show whether the right agent is chosen at the right time.
+
+---
+
+## 9. Quick reference: who may do what
+
+| Action | Claude | CI | Human |
+|---|---|---|---|
+| Read Jira, code | Yes | n/a | Yes |
+| Edit code and tests on a ticket branch | Yes | No | Yes |
+| Commit locally | Yes | No | Yes |
+| `git push` (feature branch) | Asks permission first | No | Yes |
+| Push to `main`, force push | **Blocked** | No | Only via PR / admin |
+| Open PR | Yes | No | Yes |
+| Merge PR | **Blocked** | No | **Yes** |
+| Apply production DB migration | **Blocked** | **Yes**, after merge, in protected environment | Approves environment |
+| Update Jira status | Only if asked | **Yes** (`jira-update`) | Yes |
+| Read `.env` / secrets | **Denied** | Uses GitHub secrets | Yes |
+
+---
+
+## 10. More flowcharts
+
+### 9.1 Agent and skill call map
+Who is called at each stage. Only the main session calls agents; agents never call each other. Models and tools come from `agents/*.md`.
+
+```mermaid
+flowchart TD
+    M(["Main session<br/>model chosen by the developer<br/>reads CLAUDE.md and settings.json"])
+
+    M -->|"Stage 1: user gives a Jira key"| S1["skill: jira-story-analysis"]
+    S1 --> A1["agent: jira-analyst<br/>model: sonnet<br/>tools: read, search, Jira read<br/>no edit, no shell"]
+    A1 -->|"report: criteria, gaps, risks"| M
+
+    M -->|"Stage 2: after scope is confirmed"| S2["skill: design"]
+    S2 --> A2["agent: designer<br/>model: sonnet<br/>tools: read, search<br/>reads docs/architecture/decisions/"]
+    A2 -->|"verdict + blocking issues"| M
+
+    M -->|"Stage 3: implement"| S3["skill: testing"]
+    S3 --> A3["agent: tester<br/>model: sonnet<br/>tools: read, edit tests, npm test"]
+    A3 -->|"tests added, pass/fail counts"| M
+
+    M -->|"Stage 4: before PR, in parallel"| A4["agent: code-reviewer<br/>model: sonnet<br/>tools: read, git diff<br/>uses skill: code-review"]
+    M -->|"Stage 4: before PR, in parallel"| A5["agent: code-reviewer<br/>model: sonnet<br/>tools: read, git diff, npm audit"]
+    A4 -->|"Blocking / Should fix / Nit"| M
+    A5 -->|"Critical to Low findings"| M
+
+    M -->|"Stage 5: docs changed"| S6["skill: documentation"]
+    S6 --> A6["skill: documentation-generation (main session)<br/>no dedicated agent"]
+    A6 -->|"files updated"| M
+
+    M -->|"Bug ticket"| S7["skill: bug-fixing"]
+    S7 --> A7["agent: bug-fixer<br/>model: sonnet<br/>tools: read, git blame, npm test, Jira read"]
+    A7 -->|"root cause + proposed fix"| M
+
+    G["PreToolUse hook: guard-bash.js"] -.->|"checks every shell command<br/>exit 2 = blocked"| M
+    J["Atlassian MCP"] -.->|"Jira tools"| A1
+    J -.-> A7
+```
+
+### 9.2 ADR lifecycle
+How a decision becomes a record, and how it is replaced later.
+
+```mermaid
+flowchart TD
+    A(["Design decision comes up<br/>during Stage 2 or Stage 3"]) --> Q{"Hard to reverse, or affects<br/>several teams, or a new<br/>pattern, library or data model?"}
+    Q -- no --> N["No ADR needed<br/>note it in the PR description"]
+    Q -- yes --> C{"Contradicts an existing ADR?<br/>designer checks docs/architecture/decisions/"}
+    C -- yes --> SUP["Plan a new ADR that supersedes the old one<br/>human must approve the change of direction"]
+    C -- no --> D
+    SUP --> D["documentation-generation skill drafts<br/>docs/architecture/decisions/NNNN-title.md from the template<br/>Status: Proposed"]
+    D --> P["ADR is committed in the SAME PR<br/>as the code it explains"]
+    P --> R{"Human reviewers agree<br/>with the decision?"}
+    R -- "no: discuss in PR comments" --> D
+    R -- yes --> MG["Merge to main<br/>Status changed to Accepted"]
+    MG --> U(["Future plans are checked against it<br/>by designer"])
+    U --> CH{"Decision no longer valid?"}
+    CH -- yes --> NEW["Write a NEW ADR<br/>old one: only its Status line changes<br/>to Superseded by NNNN"]
+    NEW --> D
+    CH -- no --> U
+```
+Rule: an accepted ADR's text is never rewritten. Only its `Status` line may change, so the history of why we decided stays intact.
+
+### 9.3 CI/CD and release pipeline
+What GitHub does after the PR is opened. Boxes marked "human" are gates that automation cannot pass.
+
+```mermaid
+flowchart TD
+    PR(["PR opened or updated<br/>branch feature/PROJ-123-name"]) --> W["Caller workflows in the project<br/>call reusable workflows at @v1"]
+    W --> V["ci.yml: verify<br/>lint, typecheck, test, build"]
+    W --> SEC["ci.yml: security<br/>npm audit, fails on high"]
+    W --> AI["ai-review.yml<br/>checks out standards repo into .standards/<br/>posts one review comment"]
+    W --> JO["jira-update.yml on opened<br/>comment and move ticket to In Review"]
+
+    V --> GATE{"Required checks green?"}
+    SEC --> GATE
+    AI --> GATE
+    GATE -- no --> FIX["Developer or Claude fixes on the branch<br/>push triggers a new run"]
+    FIX --> W
+    GATE -- yes --> HR{"Human review<br/>1+ approval and CODEOWNERS"}
+    HR -- changes requested --> FIX
+    HR -- approved --> MG["Human merges to main<br/>Claude and CI cannot merge"]
+
+    MG --> JD["jira-update.yml on closed and merged<br/>comment and move ticket to Done"]
+    MG --> PUSH["CI runs again on main"]
+    PUSH --> MIG{"Project uses run-migrations: true<br/>and there are new migrations?"}
+    MIG -- no --> END(["Release done"])
+    MIG -- yes --> ENV{"Human approves the<br/>protected production environment"}
+    ENV -- rejected --> STOP["Migration not applied<br/>ticket stays open"]
+    ENV -- approved --> DB["migrate job: supabase db push"]
+    DB --> OK{"Migration succeeded?"}
+    OK -- yes --> END
+    OK -- no --> RB["Stop. Human decides:<br/>forward-fix migration or revert PR<br/>there is no automatic rollback"]
+    JD --> END
+```
+
+### 9.4 New project onboarding
+From zero to the first working PR. Details are in `docs/guides/onboarding-new-project.md`.
+
+```mermaid
+flowchart TD
+    A(["New project repo exists<br/>with lint, typecheck, test, build scripts"]) --> O{"Org one-time setup done?<br/>Actions access, secrets, v1 tag"}
+    O -- no --> OA["Admin: do org setup first"]
+    OA --> B
+    O -- yes --> B["Run node scripts/init-project.js<br/>with --org --project --jira"]
+    B --> C["Created: CLAUDE.md, .claude/settings.json,<br/>PR template, CODEOWNERS, docs/architecture/decisions/0000-template.md,<br/>3 caller workflows"]
+    C --> D["Edit CLAUDE.md: purpose, real commands, layout"]
+    D --> E["Add repo secrets and Jira transition variables<br/>create production environment if using migrations"]
+    E --> F["Turn on branch protection for main"]
+    F --> G["Each developer:<br/>/plugin marketplace add, /plugin install,<br/>sign in to Atlassian MCP"]
+    G --> H["Smoke test: small PR on chore/KEY-1-smoke-test"]
+    H --> I{"CI runs, AI review comments,<br/>Jira ticket gets a comment?"}
+    I -- no --> J["Check secrets, workflow @v1 references,<br/>standards repo access, token"]
+    J --> H
+    I -- yes --> K(["Project ready: normal workflow applies"])
+```

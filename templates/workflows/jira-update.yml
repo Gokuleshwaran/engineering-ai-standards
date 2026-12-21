@@ -1,0 +1,12 @@
+name: Jira Update
+on:
+  pull_request:
+    types: [opened, closed]
+permissions: {}
+jobs:
+  jira:
+    uses: __ORG__/engineering-ai-standards/.github/workflows/jira-update.yml@v1
+    secrets:
+      JIRA_BASE_URL: ${{ secrets.JIRA_BASE_URL }}
+      JIRA_USER_EMAIL: ${{ secrets.JIRA_USER_EMAIL }}
+      JIRA_API_TOKEN: ${{ secrets.JIRA_API_TOKEN }}

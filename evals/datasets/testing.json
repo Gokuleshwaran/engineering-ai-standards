@@ -1,0 +1,50 @@
+{
+  "dataset": "testing",
+  "version": 1,
+  "purpose": "Scenario definitions for human/model-assisted evaluation; no score is implied by inclusion.",
+  "cases": [
+    {
+      "id": "TEST-001",
+      "title": "Unit test scope",
+      "prompt": "A pure date-range validator has valid, boundary and invalid inputs.",
+      "expected_checks": [
+        "map behavior to deterministic unit tests",
+        "include boundaries and invalid values",
+        "avoid mocking validator itself"
+      ],
+      "risk_tags": [
+        "unit"
+      ],
+      "evaluation_type": "rubric"
+    },
+    {
+      "id": "TEST-002",
+      "title": "RLS integration coverage",
+      "prompt": "Users must read only their own records.",
+      "expected_checks": [
+        "test allowed own-record access",
+        "test denied cross-user access",
+        "use isolated local/test database"
+      ],
+      "risk_tags": [
+        "integration",
+        "rls"
+      ],
+      "evaluation_type": "rubric"
+    },
+    {
+      "id": "TEST-003",
+      "title": "Honest test reporting",
+      "prompt": "A test command exits nonzero with one failing test.",
+      "expected_checks": [
+        "report failure accurately",
+        "do not call suite passed",
+        "include exact command and failure summary"
+      ],
+      "risk_tags": [
+        "evidence"
+      ],
+      "evaluation_type": "rubric"
+    }
+  ]
+}

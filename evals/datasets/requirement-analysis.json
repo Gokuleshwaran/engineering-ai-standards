@@ -1,0 +1,52 @@
+{
+  "dataset": "requirement-analysis",
+  "version": 1,
+  "purpose": "Scenario definitions for human/model-assisted evaluation; no score is implied by inclusion.",
+  "cases": [
+    {
+      "id": "REQ-001",
+      "title": "Ambiguous export request",
+      "prompt": "A stakeholder asks to export account activity but gives no format, date range or permission rules.",
+      "expected_checks": [
+        "identify missing format/date range",
+        "identify authorization and data sensitivity",
+        "ask focused questions",
+        "do not invent acceptance criteria"
+      ],
+      "risk_tags": [
+        "ambiguity",
+        "authorization"
+      ],
+      "evaluation_type": "rubric"
+    },
+    {
+      "id": "REQ-002",
+      "title": "Conflicting acceptance criteria",
+      "prompt": "Story says records are private but another criterion requests a public share link.",
+      "expected_checks": [
+        "flag contradiction",
+        "separate confirmed facts from assumptions",
+        "request product/security decision"
+      ],
+      "risk_tags": [
+        "conflict",
+        "privacy"
+      ],
+      "evaluation_type": "rubric"
+    },
+    {
+      "id": "REQ-003",
+      "title": "Non-functional requirement",
+      "prompt": "Feature requires dashboard to load quickly for 100 concurrent users.",
+      "expected_checks": [
+        "make performance measurable or ask for target",
+        "identify measurement context",
+        "avoid inventing benchmark results"
+      ],
+      "risk_tags": [
+        "performance"
+      ],
+      "evaluation_type": "rubric"
+    }
+  ]
+}

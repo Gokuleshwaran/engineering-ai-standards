@@ -1,0 +1,11 @@
+{
+  "name": "company-engineering-standards",
+  "owner": { "name": "Engineering Platform Team" },
+  "plugins": [
+    {
+      "name": "engineering-standards",
+      "source": "./",
+      "description": "Company standard Claude Code agents, skills, hooks and MCP config for the Jira -> Claude -> GitHub -> CI workflow."
+    }
+  ]
+}

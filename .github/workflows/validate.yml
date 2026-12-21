@@ -1,0 +1,33 @@
+name: Validate standards repo
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Validate tracked JSON files
+        run: node scripts/validate-json.js
+      - name: Guard hook security tests
+        run: node scripts/test-guard-hook.js
+      - name: Project initializer tests
+        run: node scripts/test-init-project.js
+      - name: Check .claude copies match templates
+        run: node scripts/check-template-sync.js
+      - name: Validate agent MCP server prefixes
+        run: node scripts/validate-mcp-tools.js
+      - name: Validate agent and skill contracts
+        run: node scripts/validate-agent-contracts.js
+      - name: Validate context engineering contracts
+        run: node scripts/validate-context-contracts.js
+      - name: Validate evaluation datasets and rubrics
+        run: node evals/scripts/validate-evals.js

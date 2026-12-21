@@ -1,0 +1,121 @@
+name: Jira Update (reusable)
+
+# Called from project repos. See templates/workflows/jira-update.yml.
+on:
+  workflow_call:
+    secrets:
+      JIRA_BASE_URL:
+        required: true
+      JIRA_USER_EMAIL:
+        required: true
+      JIRA_API_TOKEN:
+        required: true
+
+permissions: {}
+
+jobs:
+  jira:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Extract and validate Jira key
+        id: key
+        shell: bash
+        env:
+          HEAD_REF: ${{ github.head_ref }}
+        run: |
+          set -euo pipefail
+          if [[ "$HEAD_REF" =~ ([A-Z][A-Z0-9]+-[0-9]+) ]]; then
+            echo "key=${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"
+          else
+            echo "No Jira issue key found in pull-request branch; skipping Jira update."
+          fi
+
+      - name: Validate Jira configuration
+        if: steps.key.outputs.key != ''
+        shell: bash
+        env:
+          JIRA_BASE_URL: ${{ secrets.JIRA_BASE_URL }}
+          JIRA_USER: ${{ secrets.JIRA_USER_EMAIL }}
+          JIRA_TOKEN: ${{ secrets.JIRA_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$JIRA_BASE_URL" || -z "$JIRA_USER" || -z "$JIRA_TOKEN" ]]; then
+            echo "Required Jira secrets are missing." >&2
+            exit 1
+          fi
+          if [[ ! "$JIRA_BASE_URL" =~ ^https://[A-Za-z0-9.-]+(/[^[:space:]]*)?$ ]]; then
+            echo "JIRA_BASE_URL must be an HTTPS URL without whitespace or shell metacharacters." >&2
+            exit 1
+          fi
+
+      - name: Comment on Jira
+        if: steps.key.outputs.key != ''
+        shell: bash
+        env:
+          JIRA_BASE_URL: ${{ secrets.JIRA_BASE_URL }}
+          JIRA_USER: ${{ secrets.JIRA_USER_EMAIL }}
+          JIRA_TOKEN: ${{ secrets.JIRA_API_TOKEN }}
+          KEY: ${{ steps.key.outputs.key }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+          IS_MERGED: ${{ github.event.pull_request.merged }}
+          PR_ACTION: ${{ github.event.action }}
+        run: |
+          set -euo pipefail
+          JIRA_BASE_URL="${JIRA_BASE_URL%/}"
+          if [[ "$IS_MERGED" == "true" ]]; then
+            STATE="merged"
+          else
+            STATE="$PR_ACTION"
+          fi
+          BODY=$(jq -n --arg text "PR $STATE: $PR_URL" '{body:{type:"doc",version:1,content:[{type:"paragraph",content:[{type:"text",text:$text}]}]}}')
+          HTTP_CODE=$(curl --silent --show-error --output /tmp/jira-comment-response.json \
+            --write-out '%{http_code}' --fail-with-body --retry 2 --retry-connrefused \
+            --connect-timeout 10 --max-time 30 \
+            --user "$JIRA_USER:$JIRA_TOKEN" --request POST \
+            --header 'Content-Type: application/json' \
+            --data "$BODY" \
+            "$JIRA_BASE_URL/rest/api/3/issue/$KEY/comment")
+          echo "Jira comment request completed with HTTP $HTTP_CODE."
+
+      # Transition IDs differ per Jira project. Look up with:
+      # GET /rest/api/3/issue/KEY/transitions
+      - name: Transition ticket
+        if: steps.key.outputs.key != ''
+        shell: bash
+        env:
+          JIRA_BASE_URL: ${{ secrets.JIRA_BASE_URL }}
+          JIRA_USER: ${{ secrets.JIRA_USER_EMAIL }}
+          JIRA_TOKEN: ${{ secrets.JIRA_API_TOKEN }}
+          KEY: ${{ steps.key.outputs.key }}
+          IS_MERGED: ${{ github.event.pull_request.merged }}
+          PR_ACTION: ${{ github.event.action }}
+          TRANSITION_DONE: ${{ vars.JIRA_TRANSITION_DONE }}
+          TRANSITION_IN_REVIEW: ${{ vars.JIRA_TRANSITION_IN_REVIEW }}
+        run: |
+          set -euo pipefail
+          if [[ "$IS_MERGED" == "true" ]]; then
+            TID="$TRANSITION_DONE"
+          elif [[ "$PR_ACTION" == "opened" ]]; then
+            TID="$TRANSITION_IN_REVIEW"
+          else
+            TID=""
+          fi
+          if [[ -z "$TID" ]]; then
+            echo "No Jira transition configured for this event; skipping."
+            exit 0
+          fi
+          if [[ ! "$TID" =~ ^[0-9]+$ ]]; then
+            echo "Jira transition ID must contain digits only." >&2
+            exit 1
+          fi
+          JIRA_BASE_URL="${JIRA_BASE_URL%/}"
+          PAYLOAD=$(jq -n --arg id "$TID" '{transition:{id:$id}}')
+          HTTP_CODE=$(curl --silent --show-error --output /tmp/jira-transition-response.json \
+            --write-out '%{http_code}' --fail-with-body --retry 2 --retry-connrefused \
+            --connect-timeout 10 --max-time 30 \
+            --user "$JIRA_USER:$JIRA_TOKEN" --request POST \
+            --header 'Content-Type: application/json' \
+            --data "$PAYLOAD" \
+            "$JIRA_BASE_URL/rest/api/3/issue/$KEY/transitions")
+          echo "Jira transition request completed with HTTP $HTTP_CODE."
