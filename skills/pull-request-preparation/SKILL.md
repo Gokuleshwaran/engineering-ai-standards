@@ -1,6 +1,6 @@
 ---
 name: pull-request-preparation
-description: Prepare a clear pull request with scope, evidence and review context.
+description: Prepare a clear pull request with scope, evidence and review context. Use when implementation and checks are complete and a PR description is needed.
 ---
 
 # Pull Request Preparation
@@ -19,6 +19,7 @@ Implementation and required checks are complete and a PR is ready to be opened o
 5. Call out migrations, configuration, rollout, compatibility and security considerations.
 6. Include screenshots or API examples only when available and relevant.
 7. Use the repository PR template and ensure no secrets or generated noise are included.
+8. Check the branch name (`feature|fix|chore/<JIRA-KEY>-name`) and commit messages (`<JIRA-KEY>: summary`) follow convention; flag a diff over roughly 400 changed lines and suggest splitting.
 
 ## Guardrails
 - Do not create, push, approve or merge a PR unless separately authorized and explicitly equipped to do so.

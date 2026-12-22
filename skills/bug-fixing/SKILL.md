@@ -24,6 +24,8 @@ A reproducible defect or sufficiently evidenced bug report is available.
 5. Implement the narrowest correction consistent with approved scope.
 6. Run focused regression tests and relevant broader checks.
 7. Inspect adjacent behavior for unintended regressions.
+8. Search for other occurrences of the same faulty pattern; report them rather than fixing them unless in scope.
+9. If the defect has security impact (authz bypass, data exposure), flag it to the main session for handling instead of describing exploit detail in public artifacts.
 
 ## Guardrails
 - Do not claim reproduction without evidence.

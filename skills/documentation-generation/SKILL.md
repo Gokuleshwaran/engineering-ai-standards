@@ -1,6 +1,6 @@
 ---
 name: documentation-generation
-description: Generate and update documentation from verified requirements and implementation.
+description: Generate and update documentation from verified requirements and implementation. Use when a change affects setup, config, API behavior, workflows or architecture docs.
 ---
 
 # Documentation Generation
