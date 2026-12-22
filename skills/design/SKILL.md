@@ -17,6 +17,7 @@ Requirements are clear and a technical approach is needed before coding, or a ch
 - Existing interfaces and data model that the change touches
 
 ## Procedure
+0. Scale the design to the change: for a small, single-module change, give a short design covering only the sections that apply and mark the rest "not applicable".
 1. Inspect only relevant project files and establish the current architecture from repository evidence.
 2. Identify components, responsibilities, data ownership and trust boundaries.
 3. Map acceptance criteria to components, endpoints, data changes and tests.

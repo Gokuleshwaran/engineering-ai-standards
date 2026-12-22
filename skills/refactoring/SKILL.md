@@ -1,6 +1,6 @@
 ---
 name: refactoring
-description: Improve internal code structure while preserving externally observable behavior.
+description: Improve internal code structure while preserving externally observable behavior. Use when approved cleanup of duplication or complexity is requested; not for feature or bug work.
 ---
 
 # Refactoring

@@ -6,6 +6,9 @@ The evaluation suite stores representative scenarios and scoring rubrics for reg
 ## Current automated check
 Run `node evals/scripts/validate-evals.js`. It validates dataset structure, unique case IDs, required expected checks and rubric presence. It does **not** run Claude, grade model output, or claim that an agent passed a quality benchmark.
 
+## Per-agent scenarios
+`datasets/agent-scenarios.json` holds scenarios tagged with an `agent` field. Every agent in `agents/` must have at least one (the validator enforces this). It includes adversarial and gate-enforcement cases: prompt injection in a Jira comment, implementation without an approved plan, a staging `db push` request, a tester pressured to edit production code, and an unconfirmed bug report. Run the agent-specific case after any change to that agent or its skill, and compare model choices (for example sonnet vs opus for `designer` and `code-reviewer`) on these cases before changing a `model:` setting.
+
 ## Evaluation procedure
 1. Select cases relevant to the agent/skill change.
 2. Run the scenario in an isolated test project with synthetic data; do not connect production Jira or databases.

@@ -18,7 +18,7 @@ Creating or changing Next.js pages, layouts, React components, forms or client-s
 ## Procedure
 1. Inspect the relevant route, components, state/data-fetching patterns and styles.
 2. Define loading, empty, success, validation and error states.
-3. Implement typed components and props; keep server/client boundaries intentional in Next.js.
+3. Implement typed components and props; use Server Components by default and add `"use client"` only when needed.
 4. Validate user input for usability while treating server validation as authoritative.
 5. Provide semantic HTML, keyboard support, labels and accessible feedback.
 6. Handle async states, cancellation/retry behavior and safe error messages.
